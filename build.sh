@@ -3,6 +3,9 @@
 #   macOS:  brew install openjdk@17 && brew install --cask android-commandlinetools
 #           sdkmanager "platforms;android-34" "build-tools;34.0.0"
 # Use a different app list with: APPS=my-apps.txt sh build.sh
+# Leave out the Home button accessibility service with: NO_HOME_BUTTON=1 sh build.sh
+#   Play Protect in some countries (India and others) blocks sideloaded apps that declare one.
+#   Only Google TV needs it: it does nothing with other home screens.
 set -e
 cd "$(dirname "$0")"
 
@@ -23,8 +26,17 @@ rm -rf out; mkdir -p out/classes out/dex out/gen/com/ansub/tvhome
   echo "}; }"
 } > out/gen/com/ansub/tvhome/Apps.java
 
-"$BT/aapt2" compile --dir res -o out/res.zip
-"$BT/aapt2" link -o out/base.apk -I "$JAR" --manifest AndroidManifest.xml --min-sdk-version 21 --target-sdk-version 34 out/res.zip
+MANIFEST=AndroidManifest.xml
+cp -R res out/res
+if [ "$NO_HOME_BUTTON" = 1 ]; then
+  MANIFEST=out/AndroidManifest.xml
+  sed '/<service android:name="\.HomeButton"/,/<\/service>/d' AndroidManifest.xml > "$MANIFEST"
+  rm out/res/xml/home_button.xml
+  ! grep -qi 'accessibility' "$MANIFEST" || { echo "Couldn't take the Home button service out of the manifest." >&2; exit 1; }
+fi
+
+"$BT/aapt2" compile --dir out/res -o out/res.zip
+"$BT/aapt2" link -o out/base.apk -I "$JAR" --manifest "$MANIFEST" --min-sdk-version 21 --target-sdk-version 34 out/res.zip
 # shellcheck disable=SC2046 # javac and d8 want one argument per file, so the list is split on purpose
 javac -nowarn -Xlint:-options -encoding UTF-8 -source 1.8 -target 1.8 -bootclasspath "$JAR:$BT/core-lambda-stubs.jar" \
   -d out/classes $(find src out/gen -name "*.java")
